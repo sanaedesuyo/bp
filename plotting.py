@@ -1,4 +1,4 @@
-"""训练 / 回想 / 泛化三张图，保存到 pics/<YYYYMMDDHHmmSS>/。"""
+"""训练 / 回想 / 泛化 / 函数拟合曲线图，保存到 pics/<YYYYMMDDHHmmSS>/。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from mlp import MLP
 
 
 def _configure_matplotlib_fonts() -> None:
-    """在 macOS / Windows 上尽量选用可显示中文的无衬线字体。"""
     candidates = (
         "PingFang SC",
         "Hiragino Sans GB",
@@ -42,6 +41,46 @@ def _stamp_dir(root: Path) -> Path:
     return out
 
 
+def _x_range_from_samples(x: np.ndarray) -> tuple[float, float]:
+    lo = float(np.min(x))
+    hi = float(np.max(x))
+    pad = 0.02 * (hi - lo + 1e-9)
+    return lo - pad, hi + pad
+
+
+def _true_on_grid(target_name: str, xs: np.ndarray) -> np.ndarray:
+    if target_name == "y = sin(x)":
+        return np.sin(xs)
+    if target_name == "y = x^2":
+        return xs**2
+    raise ValueError(f"未知目标函数：{target_name}")
+
+
+def _function_curve_data(
+    model: MLP,
+    target_name: str,
+    x_train: np.ndarray,
+    n_points: int = 300,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
+    """返回 (横轴, 真值 y, 预测 y, 横轴标签)。"""
+    input_dim = model.layer_sizes[0]
+    lo, hi = _x_range_from_samples(x_train)
+
+    if input_dim == 1:
+        xs = np.linspace(lo, hi, n_points)
+        x_batch = xs.reshape(1, -1)
+        y_true = _true_on_grid(target_name, xs)
+        y_pred = model.predict(x_batch)
+        return xs, y_true, y_pred, "x"
+
+    # 二维输入：沿 x₁=x₂ 切片，便于在同一平面展示曲线
+    xs = np.linspace(lo, hi, n_points)
+    x_batch = np.vstack([xs, xs])
+    y_true = 2.0 * xs
+    y_pred = model.predict(x_batch)
+    return xs, y_true, y_pred, "x (x_1 = x_2)"
+
+
 def save_training_plots(
     project_root: Path,
     history_train: list[float],
@@ -52,10 +91,11 @@ def save_training_plots(
     target_name: str,
 ) -> Path:
     """
-    三张图：
+    四张图：
     1. 训练曲线：训练集 MSE 随 epoch
     2. 回想曲线：训练集上真值 vs 预测
     3. 泛化曲线：测试集 MSE 随 epoch（与训练对照）
+    4. 函数拟合曲线：真值曲线与模型预测曲线对比
     """
     out_dir = _stamp_dir(project_root)
     epochs = np.arange(1, len(history_train) + 1)
@@ -145,5 +185,19 @@ def save_training_plots(
     fig3.tight_layout()
     fig3.savefig(out_dir / "generalization_curve.png")
     plt.close(fig3)
+
+    # 4. 函数拟合：真值曲线 vs 预测曲线
+    xs, y_true, y_pred, x_label = _function_curve_data(model, target_name, x_train)
+    fig4, ax4 = plt.subplots(figsize=(7, 4.5), dpi=120)
+    ax4.plot(xs, y_true, color="#2563eb", linewidth=2.2, label="真值")
+    ax4.plot(xs, y_pred, color="#ea580c", linewidth=2, linestyle="--", label="预测")
+    ax4.set_xlabel(x_label)
+    ax4.set_ylabel("y")
+    ax4.set_title(f"函数拟合曲线\n{target_name}")
+    ax4.legend(frameon=False)
+    ax4.grid(True)
+    fig4.tight_layout()
+    fig4.savefig(out_dir / "function_fit_curve.png")
+    plt.close(fig4)
 
     return out_dir
